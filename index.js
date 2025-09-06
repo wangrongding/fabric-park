@@ -1,12 +1,75 @@
-const canvas = new fabric.Canvas('c', { backgroundColor: '#fff' });
+// 初始化画布
+function initCanvas() {
+  const canvas = new fabric.Canvas('c', { 
+    backgroundColor: '#fff',
+    width: window.innerWidth,
+    height: window.innerHeight
+  });
+  
+  // 监听窗口大小变化
+  window.addEventListener('resize', function() {
+    canvas.setDimensions({
+      width: window.innerWidth,
+      height: window.innerHeight
+    });
+    canvas.renderAll();
+  });
+  
+  return canvas;
+}
+
+const canvas = initCanvas();
 
 let drawingPoints = [];
 let tempCircles = [];
 let tempLines = [];
 let drawing = true;
 
+// 创建箭头SVG对象
+function createArrowSVG(polygon) {
+  // 获取多边形的包围盒尺寸和位置
+  const boundingRect = polygon.getBoundingRect();
+  const width = boundingRect.width;
+  const height = boundingRect.height;
+  
+  // 计算三角形的大小，确保它适合多边形
+  const triangleSize = Math.min(width * 0.4, height * 0.4, 30); // 最大30px
+  
+  // 创建三角形SVG字符串
+  const svgString = `
+    <svg width="${triangleSize}" height="${triangleSize}" xmlns="http://www.w3.org/2000/svg">
+      <polygon points="${triangleSize/2},2 2,${triangleSize-2} ${triangleSize-2},${triangleSize-2}" 
+               fill="#4A90E2" 
+               opacity="0.8" 
+               stroke="#2c6cff" 
+               stroke-width="1"/>
+    </svg>`;
+
+  // 创建fabric.js的图像对象
+  return new Promise((resolve) => {
+    fabric.loadSVGFromString(svgString, (objects, options) => {
+      const arrow = fabric.util.groupSVGElements(objects, options);
+      
+      // 计算多边形的中心点
+      const polyCenter = polygon.getCenterPoint();
+      
+      arrow.set({
+        left: polyCenter.x - triangleSize / 2,
+        top: polyCenter.y - triangleSize / 2,
+        selectable: false,
+        evented: false,
+        excludeFromExport: false,
+        originX: 'left',
+        originY: 'top'
+      });
+      resolve(arrow);
+    });
+  });
+}
+
 // 绘制多边形
-function drawPolygon(points) {
+async function drawPolygon(points) {
+  // 创建多边形
   const poly = new fabric.Polygon(points, {
     fill: '#eef6ff',
     stroke: '#2c6cff',
@@ -16,19 +79,39 @@ function drawPolygon(points) {
     cornerColor: 'blue',
   });
 
+  // 先添加到画布获取位置信息
   canvas.add(poly);
+  
+  // 创建箭头SVG
+  const arrow = await createArrowSVG(poly);
+  
+  // 移除单独的多边形
+  canvas.remove(poly);
+  
+  // 创建组合
+  const group = new fabric.Group([poly, arrow], {
+    objectCaching: false,
+    transparentCorners: false,
+    cornerColor: 'blue',
+  });
+
+  // 存储原始多边形的引用以便编辑
+  group.polygon = poly;
+  group.arrow = arrow;
+
+  canvas.add(group);
 
   // 添加双击事件来切换编辑模式
-  poly.on('mousedblclick', function () {
-    togglePolygonEdit(poly);
+  group.on('mousedblclick', function () {
+    togglePolygonEdit(group);
   });
 
   // 添加失焦事件，自动关闭编辑模式
-  poly.on('deselected', function () {
-    if (poly.edit) togglePolygonEdit(poly);
+  group.on('deselected', function () {
+    if (group.edit) togglePolygonEdit(group);
   });
 
-  canvas.setActiveObject(poly);
+  canvas.setActiveObject(group);
   canvas.requestRenderAll();
 }
 
@@ -59,7 +142,7 @@ function addPoint(x, y) {
 }
 
 // 完成多边形绘制
-function finishDrawing() {
+async function finishDrawing() {
   if (drawingPoints.length < 3) return;
   // 清理临时标记
   tempCircles.forEach(c => canvas.remove(c));
@@ -67,7 +150,7 @@ function finishDrawing() {
   tempCircles = [];
   tempLines = [];
 
-  drawPolygon(drawingPoints);
+  await drawPolygon(drawingPoints);
   drawingPoints = [];
   drawing = false;
 }
@@ -189,43 +272,106 @@ function anchorWrapper(anchorIndex, fn) {
 }
 
 // 切换多边形编辑模式
-function togglePolygonEdit(poly) {
-  poly.edit = !poly.edit;
-  if (poly.edit) {
-    const lastControl = poly.points.length - 1;
-    poly.cornerStyle = 'circle';
-    poly.cornerColor = 'rgba(255,0,0,0.8)';
-    poly.controls = poly.points.reduce(function (acc, point, index) {
-      acc['p' + index] = new fabric.Control({
-        positionHandler: polygonPositionHandler,
-        actionHandler: anchorWrapper(index > 0 ? index - 1 : lastControl, actionHandler),
-        actionName: 'modifyPolygon',
-        pointIndex: index
-      });
-      return acc;
-    }, {});
-  } else {
+async function togglePolygonEdit(groupOrPoly) {
+  // 如果传入的是多边形对象，说明是要退出编辑模式
+  if (groupOrPoly.type === 'polygon' && groupOrPoly.edit) {
+    const poly = groupOrPoly;
+    
+    // 恢复正常样式
     poly.cornerColor = 'blue';
     poly.cornerStyle = 'rect';
     poly.controls = fabric.Object.prototype.controls;
+    poly.hasBorders = true;
+    poly.edit = false;
+    
+    // 移除多边形
+    canvas.remove(poly);
+    
+    // 重新创建箭头
+    const arrow = await createArrowSVG(poly);
+    
+    // 创建新的组合
+    const newGroup = new fabric.Group([poly, arrow], {
+      objectCaching: false,
+      transparentCorners: false,
+      cornerColor: 'blue'
+    });
+    
+    // 存储引用
+    newGroup.polygon = poly;
+    newGroup.arrow = arrow;
+    
+    // 重新绑定事件
+    newGroup.on('mousedblclick', function () {
+      togglePolygonEdit(newGroup);
+    });
+    
+    canvas.add(newGroup);
+    canvas.setActiveObject(newGroup);
+    
+    // 清理引用
+    delete poly.originalGroup;
+    
+    canvas.requestRenderAll();
+    return;
   }
-  poly.hasBorders = !poly.edit;
+  
+  // 否则是组合对象，进入编辑模式
+  const group = groupOrPoly;
+  const objects = group.getObjects();
+  const poly = objects.find(obj => obj.type === 'polygon');
+  
+  if (!poly) return;
+  
+  // 解组，这会自动保持对象的正确位置
+  canvas.remove(group);
+  group.destroy();
+  
+  // 重新添加多边形，fabric.js会自动处理位置变换
+  canvas.add(poly);
+  
+  // 设置编辑样式和控制点
+  const lastControl = poly.points.length - 1;
+  poly.cornerStyle = 'circle';
+  poly.cornerColor = 'rgba(255,0,0,0.8)';
+  poly.controls = poly.points.reduce(function (acc, point, index) {
+    acc['p' + index] = new fabric.Control({
+      positionHandler: polygonPositionHandler,
+      actionHandler: anchorWrapper(index > 0 ? index - 1 : lastControl, actionHandler),
+      actionName: 'modifyPolygon',
+      pointIndex: index
+    });
+    return acc;
+  }, {});
+  
+  poly.hasBorders = false;
+  poly.edit = true;
+  
+  // 将编辑状态存储到多边形上
+  poly.originalGroup = group;
+  
+  canvas.setActiveObject(poly);
   canvas.requestRenderAll();
 }
 
 // 自动绘制矩形
-function drawAutoRectangle() {
+async function drawAutoRectangle() {
+  const centerX = window.innerWidth / 2;
+  const centerY = window.innerHeight / 2;
+  const width = 150;
+  const height = 100;
+  
   const rectPoints = [
-    { x: 200, y: 150 },
-    { x: 350, y: 150 },
-    { x: 350, y: 250 },
-    { x: 200, y: 250 }
+    { x: centerX - width/2, y: centerY - height/2 },
+    { x: centerX + width/2, y: centerY - height/2 },
+    { x: centerX + width/2, y: centerY + height/2 },
+    { x: centerX - width/2, y: centerY + height/2 }
   ];
 
   // 清理之前的绘制状态
   clearDrawingState();
   rectPoints.forEach(point => addPoint(point.x, point.y));
-  finishDrawing();
+  await finishDrawing();
 }
 
 // ------------------------------------
@@ -234,6 +380,32 @@ function drawAutoRectangle() {
 canvas.on('mouse:down', function (opt) {
   const pointer = canvas.getPointer(opt.e);
   addPoint(pointer.x, pointer.y);
+});
+
+// 监听选择变化，处理编辑模式的退出
+canvas.on('selection:changed', function (e) {
+  // 检查是否有正在编辑的多边形需要退出编辑模式
+  const allObjects = canvas.getObjects();
+  for (let obj of allObjects) {
+    if (obj.type === 'polygon' && obj.edit && !canvas.getActiveObject()) {
+      // 如果多边形正在编辑状态但没有被选中，则退出编辑模式
+      togglePolygonEdit(obj);
+      break;
+    }
+  }
+});
+
+// 监听对象取消选择事件
+canvas.on('selection:cleared', function () {
+  // 检查是否有正在编辑的多边形需要退出编辑模式
+  const allObjects = canvas.getObjects();
+  for (let obj of allObjects) {
+    if (obj.type === 'polygon' && obj.edit) {
+      // 如果多边形正在编辑状态，则退出编辑模式
+      togglePolygonEdit(obj);
+      break;
+    }
+  }
 });
 
 // 完成绘制
@@ -250,8 +422,16 @@ document.getElementById('clear').onclick = () => {
 // 开启编辑点
 document.getElementById('edit').onclick = () => {
   const activeObject = canvas.getActiveObject();
-  if (!activeObject || activeObject && activeObject.type !== 'polygon') return alert('请先选择一个多边形对象');
-  togglePolygonEdit(activeObject);
+  if (!activeObject) return alert('请先选择一个对象');
+  
+  // 检查是否是多边形组合或多边形
+  if (activeObject.type === 'group' && activeObject.polygon) {
+    togglePolygonEdit(activeObject);
+  } else if (activeObject.type === 'polygon') {
+    togglePolygonEdit(activeObject);
+  } else {
+    alert('请选择一个多边形对象');
+  }
 };
 
 // 页面加载完成后自动绘制矩形
