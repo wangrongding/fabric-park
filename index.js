@@ -14,7 +14,79 @@ function initCanvas() {
     });
     canvas.renderAll();
   });
+
+  // 删除默认的顶部旋转控制点
+  delete fabric.Object.prototype.controls.mtr;
   
+  // 自定义右上角按钮为旋转功能
+  fabric.Object.prototype.controls.tr = new fabric.Control({
+    x: 0.5,
+    y: -0.5,
+    offsetY: 0,
+    offsetX: 0,
+    cursorStyle: 'pointer',
+    mouseUpHandler: function(eventData, transform) {
+      const target = transform.target;
+      // 每次旋转90度
+      const currentAngle = target.angle || 0;
+      const newAngle = (currentAngle + 90) % 360;
+      
+      // 获取对象中心点
+      const centerPoint = target.getCenterPoint();
+      
+      // 以中心点为基准旋转
+      target.rotate(newAngle);
+      
+      // 确保对象中心点保持不变
+      target.setPositionByOrigin(centerPoint, 'center', 'center');
+      
+      canvas.requestRenderAll();
+      return true;
+    },
+    render: function(ctx, left, top, styleOverride, fabricObject) {
+      const size = 24;
+      const xPos = left - size / 2;
+      const yPos = top - size / 2;
+      
+      // 绘制旋转图标背景圆形
+      ctx.save();
+      ctx.fillStyle = '#2c6cff';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(left, top, size / 2, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+      
+      // 绘制旋转箭头SVG路径
+      ctx.fillStyle = '#fff';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      
+      // 旋转箭头路径
+      const centerX = left;
+      const centerY = top;
+      const radius = 6;
+      
+      // 绘制圆弧箭头
+      ctx.arc(centerX, centerY, radius, -Math.PI * 0.8, Math.PI * 0.2);
+      ctx.stroke();
+      
+      // 绘制箭头头部
+      const arrowX = centerX + radius * Math.cos(Math.PI * 0.2);
+      const arrowY = centerY + radius * Math.sin(Math.PI * 0.2);
+      
+      ctx.beginPath();
+      ctx.moveTo(arrowX, arrowY);
+      ctx.lineTo(arrowX - 4, arrowY - 2);
+      ctx.lineTo(arrowX - 2, arrowY + 4);
+      ctx.closePath();
+      ctx.fill();
+      
+      ctx.restore();
+    }
+  });
   return canvas;
 }
 
