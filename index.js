@@ -23,6 +23,9 @@ const canvas = initCanvas();
 // 创建顶点编辑器实例
 const vertexEditor = new VertexEditor(canvas);
 
+// 创建多边形编辑器实例
+const polygonEditor = new PolygonEditor(canvas, vertexEditor);
+
 // 设置全局事件保护
 vertexEditor.setupGlobalEventProtection();
 
@@ -31,7 +34,7 @@ let tempCircles = [];
 let tempLines = [];
 let drawing = true;
 
-// 创建箭头SVG对象
+// 创建箭头SVG对象（到时候改成你自己的 svg 即可）
 function createArrowSVG(polygon) {
   // 获取多边形的包围盒尺寸和位置
   const boundingRect = polygon.getBoundingRect();
@@ -73,6 +76,9 @@ function createArrowSVG(polygon) {
   });
 }
 
+// 将函数暴露到全局，供多边形编辑器使用
+window.createArrowSVG = createArrowSVG;
+
 // 绘制多边形
 async function drawPolygon(points) {
   // 创建多边形
@@ -107,15 +113,8 @@ async function drawPolygon(points) {
 
   canvas.add(group);
 
-  // 添加双击事件来切换编辑模式
-  group.on('mousedblclick', function () {
-    togglePolygonEdit(group);
-  });
-
-  // 添加失焦事件，自动关闭编辑模式
-  group.on('deselected', function () {
-    if (group.edit) togglePolygonEdit(group);
-  });
+  // 使用多边形编辑器绑定编辑事件
+  polygonEditor.bindEditEvents(group);
 
   canvas.setActiveObject(group);
   canvas.requestRenderAll();
@@ -171,201 +170,6 @@ function clearDrawingState() {
   drawing = true;
 }
 
-// 获取多边形控制点位置
-function polygonPositionHandler(dim, finalMatrix, fabricObject) {
-  const x = (fabricObject.points[this.pointIndex].x - fabricObject.pathOffset.x);
-  const y = (fabricObject.points[this.pointIndex].y - fabricObject.pathOffset.y);
-  return fabric.util.transformPoint(
-    { x: x, y: y },
-    fabric.util.multiplyTransformMatrices(
-      fabricObject.canvas.viewportTransform,
-      fabricObject.calcTransformMatrix()
-    )
-  );
-}
-
-// 获取对象包含边框的尺寸
-function getObjectSizeWithStroke(object) {
-  const stroke = new fabric.Point(
-    object.strokeUniform ? 1 / object.scaleX : 1,
-    object.strokeUniform ? 1 / object.scaleY : 1
-  ).multiply(object.strokeWidth);
-  return new fabric.Point(object.width + stroke.x, object.height + stroke.y);
-}
-
-// 处理控制点拖拽动作
-function actionHandler(eventData, transform, x, y) {
-  const polygon = transform.target;
-  const currentControl = polygon.controls[polygon.__corner];
-
-  // 如果控制点不存在（可能已被删除），直接返回
-  if (!currentControl) return true;
-
-  const mouseLocalPosition = polygon.toLocalPoint(new fabric.Point(x, y), 'center', 'center');
-  const polygonBaseSize = getObjectSizeWithStroke(polygon);
-  const size = polygon._getTransformedDimensions(0, 0);
-  const finalPointPosition = {
-    x: mouseLocalPosition.x * polygonBaseSize.x / size.x + polygon.pathOffset.x,
-    y: mouseLocalPosition.y * polygonBaseSize.y / size.y + polygon.pathOffset.y
-  };
-
-  const currentIndex = currentControl.pointIndex;
-  const mergeThreshold = 15; // 合并阈值，像素距离
-
-  // 检查是否与其他点足够接近以进行合并
-  let mergeWithIndex = -1;
-  let minDistance = Infinity;
-
-  for (let i = 0; i < polygon.points.length; i++) {
-    if (i === currentIndex) continue; // 跳过当前点
-
-    const otherPoint = polygon.points[i];
-    const distance = Math.sqrt(
-      Math.pow(finalPointPosition.x - otherPoint.x, 2) +
-      Math.pow(finalPointPosition.y - otherPoint.y, 2)
-    );
-
-    if (distance < mergeThreshold && distance < minDistance) {
-      minDistance = distance;
-      mergeWithIndex = i;
-    }
-  }
-
-  if (mergeWithIndex !== -1 && polygon.points.length > 3) {
-    // 直接删除正在拖拽的点，目标点和其他点位置都不变
-    polygon.points.splice(currentIndex, 1);
-
-    // 重新创建控制点
-    const lastControl = polygon.points.length - 1;
-    polygon.controls = {};
-
-    for (let i = 0; i < polygon.points.length; i++) {
-      polygon.controls['p' + i] = new fabric.Control({
-        positionHandler: polygonPositionHandler,
-        actionHandler: anchorWrapper(i > 0 ? i - 1 : lastControl, actionHandler),
-        actionName: 'modifyPolygon',
-        pointIndex: i
-      });
-    }
-
-    // 清除当前激活的控制点，因为它已经被删除了
-    polygon.__corner = null;
-
-  } else {
-    // 正常更新点位置
-    polygon.points[currentIndex] = finalPointPosition;
-  }
-
-  return true;
-}
-
-// 锚点包装器，保持对象位置稳定
-function anchorWrapper(anchorIndex, fn) {
-  return function (eventData, transform, x, y) {
-    const fabricObject = transform.target;
-    const absolutePoint = fabric.util.transformPoint({
-      x: (fabricObject.points[anchorIndex].x - fabricObject.pathOffset.x),
-      y: (fabricObject.points[anchorIndex].y - fabricObject.pathOffset.y),
-    }, fabricObject.calcTransformMatrix());
-    const actionPerformed = fn(eventData, transform, x, y);
-    const newDim = fabricObject._setPositionDimensions({});
-    const polygonBaseSize = getObjectSizeWithStroke(fabricObject);
-    const newX = (fabricObject.points[anchorIndex].x - fabricObject.pathOffset.x) / polygonBaseSize.x;
-    const newY = (fabricObject.points[anchorIndex].y - fabricObject.pathOffset.y) / polygonBaseSize.y;
-    fabricObject.setPositionByOrigin(absolutePoint, newX + 0.5, newY + 0.5);
-    return actionPerformed;
-  }
-}
-
-// 切换多边形编辑模式
-async function togglePolygonEdit(groupOrPoly) {
-  // 如果传入的是多边形对象，说明是要退出编辑模式
-  if (groupOrPoly.type === 'polygon' && groupOrPoly.edit) {
-    const poly = groupOrPoly;
-    
-    // 使用顶点编辑器禁用编辑功能
-    vertexEditor.disableVertexEditing(poly);
-    
-    // 恢复正常样式
-    poly.cornerColor = 'blue';
-    poly.cornerStyle = 'rect';
-    poly.controls = fabric.Object.prototype.controls;
-    poly.hasBorders = true;
-    poly.edit = false;
-    
-    // 移除多边形
-    canvas.remove(poly);
-    
-    // 重新创建箭头
-    const arrow = await createArrowSVG(poly);
-    
-    // 创建新的组合
-    const newGroup = new fabric.Group([poly, arrow], {
-      objectCaching: false,
-      transparentCorners: false,
-      cornerColor: 'blue'
-    });
-    
-    // 存储引用
-    newGroup.polygon = poly;
-    newGroup.arrow = arrow;
-    
-    // 重新绑定事件
-    newGroup.on('mousedblclick', function () {
-      togglePolygonEdit(newGroup);
-    });
-    
-    canvas.add(newGroup);
-    canvas.setActiveObject(newGroup);
-    
-    // 清理引用
-    delete poly.originalGroup;
-    
-    canvas.requestRenderAll();
-    return;
-  }
-  
-  // 否则是组合对象，进入编辑模式
-  const group = groupOrPoly;
-  const objects = group.getObjects();
-  const poly = objects.find(obj => obj.type === 'polygon');
-  
-  if (!poly) return;
-  
-  // 解组，这会自动保持对象的正确位置
-  canvas.remove(group);
-  group.destroy();
-  
-  // 重新添加多边形，fabric.js会自动处理位置变换
-  canvas.add(poly);
-  
-  // 设置编辑样式和控制点
-  const lastControl = poly.points.length - 1;
-  poly.cornerStyle = 'circle';
-  poly.cornerColor = 'rgba(255,0,0,0.8)';
-  poly.controls = poly.points.reduce(function (acc, point, index) {
-    acc['p' + index] = new fabric.Control({
-      positionHandler: polygonPositionHandler,
-      actionHandler: anchorWrapper(index > 0 ? index - 1 : lastControl, actionHandler),
-      actionName: 'modifyPolygon',
-      pointIndex: index
-    });
-    return acc;
-  }, {});
-  
-  poly.hasBorders = false;
-  poly.edit = true;
-  
-  // 将编辑状态存储到多边形上
-  poly.originalGroup = group;
-  
-  // 使用顶点编辑器启用编辑功能
-  vertexEditor.enableVertexEditing(poly, polygonPositionHandler, anchorWrapper, actionHandler);
-  
-  canvas.setActiveObject(poly);
-  canvas.requestRenderAll();
-}
-
 // 自动绘制矩形
 async function drawAutoRectangle() {
   const centerX = window.innerWidth / 2;
@@ -398,11 +202,8 @@ canvas.on('mouse:down', function (opt) {
   }
   
   // 检查是否在编辑模式下，如果是则不处理绘制点的逻辑
-  const allObjects = canvas.getObjects();
-  for (let obj of allObjects) {
-    if (obj.type === 'polygon' && obj.edit) {
-      return; // 在编辑模式下，不处理绘制新多边形的点击
-    }
+  if (polygonEditor.hasPolygonInEdit()) {
+    return; // 在编辑模式下，不处理绘制新多边形的点击
   }
   
   const pointer = canvas.getPointer(opt.e);
@@ -415,13 +216,10 @@ canvas.on('selection:changed', function (e) {
   vertexEditor.removeHoverPoint();
   
   // 检查是否有正在编辑的多边形需要退出编辑模式
-  const allObjects = canvas.getObjects();
-  for (let obj of allObjects) {
-    if (obj.type === 'polygon' && obj.edit && !canvas.getActiveObject()) {
-      // 如果多边形正在编辑状态但没有被选中，则退出编辑模式
-      togglePolygonEdit(obj);
-      break;
-    }
+  const editingPolygon = polygonEditor.getEditingPolygon();
+  if (editingPolygon && !canvas.getActiveObject()) {
+    // 如果多边形正在编辑状态但没有被选中，则退出编辑模式
+    polygonEditor.toggleEditMode(editingPolygon, createArrowSVG);
   }
 });
 
@@ -431,14 +229,7 @@ canvas.on('selection:cleared', function () {
   vertexEditor.removeHoverPoint();
   
   // 检查是否有正在编辑的多边形需要退出编辑模式
-  const allObjects = canvas.getObjects();
-  for (let obj of allObjects) {
-    if (obj.type === 'polygon' && obj.edit) {
-      // 如果多边形正在编辑状态，则退出编辑模式
-      togglePolygonEdit(obj);
-      break;
-    }
-  }
+  polygonEditor.exitAllEditModes(createArrowSVG);
 });
 
 // 完成绘制
@@ -460,9 +251,9 @@ document.getElementById('edit').onclick = () => {
   
   // 检查是否是多边形组合或多边形
   if (activeObject.type === 'group' && activeObject.polygon) {
-    togglePolygonEdit(activeObject);
+    polygonEditor.toggleEditMode(activeObject, createArrowSVG);
   } else if (activeObject.type === 'polygon') {
-    togglePolygonEdit(activeObject);
+    polygonEditor.toggleEditMode(activeObject, createArrowSVG);
   } else {
     alert('请选择一个多边形对象');
   }

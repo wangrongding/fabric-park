@@ -129,28 +129,18 @@ class VertexEditor {
   }
 
   // 在指定位置插入新顶点
-  insertVertexAtPosition(polygon, insertIndex, localPoint, polygonPositionHandler, anchorWrapper, actionHandler) {
+  insertVertexAtPosition(polygon, insertIndex, localPoint, polygonEditor) {
     // 在指定位置插入新点
     polygon.points.splice(insertIndex, 0, localPoint);
     
-    // 重新创建所有控制点
-    const lastControl = polygon.points.length - 1;
-    polygon.controls = {};
-    
-    for (let i = 0; i < polygon.points.length; i++) {
-      polygon.controls['p' + i] = new fabric.Control({
-        positionHandler: polygonPositionHandler,
-        actionHandler: anchorWrapper(i > 0 ? i - 1 : lastControl, actionHandler),
-        actionName: 'modifyPolygon',
-        pointIndex: i
-      });
-    }
+    // 使用多边形编辑器重新创建控制点
+    polygonEditor.recreateControls(polygon);
     
     this.canvas.requestRenderAll();
   }
 
   // 为多边形添加顶点编辑功能
-  enableVertexEditing(polygon, polygonPositionHandler, anchorWrapper, actionHandler) {
+  enableVertexEditing(polygon, polygonEditor) {
     // 添加鼠标移动事件监听器，用于显示悬停点
     polygon.mouseMoveHandler = (opt) => {
       if (!polygon.edit) return;
@@ -185,7 +175,7 @@ class VertexEditor {
         opt.e.stopImmediatePropagation();
         
         // 插入新顶点
-        this.insertVertexAtPosition(polygon, edgeInfo.insertIndex, edgeInfo.localPoint, polygonPositionHandler, anchorWrapper, actionHandler);
+        this.insertVertexAtPosition(polygon, edgeInfo.insertIndex, edgeInfo.localPoint, polygonEditor);
         
         // 移除悬停点
         this.removeHoverPoint();
