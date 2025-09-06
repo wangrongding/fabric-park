@@ -20,6 +20,12 @@ function initCanvas() {
 
 const canvas = initCanvas();
 
+// 创建顶点编辑器实例
+const vertexEditor = new VertexEditor(canvas);
+
+// 设置全局事件保护
+vertexEditor.setupGlobalEventProtection();
+
 let drawingPoints = [];
 let tempCircles = [];
 let tempLines = [];
@@ -277,6 +283,9 @@ async function togglePolygonEdit(groupOrPoly) {
   if (groupOrPoly.type === 'polygon' && groupOrPoly.edit) {
     const poly = groupOrPoly;
     
+    // 使用顶点编辑器禁用编辑功能
+    vertexEditor.disableVertexEditing(poly);
+    
     // 恢复正常样式
     poly.cornerColor = 'blue';
     poly.cornerStyle = 'rect';
@@ -350,6 +359,9 @@ async function togglePolygonEdit(groupOrPoly) {
   // 将编辑状态存储到多边形上
   poly.originalGroup = group;
   
+  // 使用顶点编辑器启用编辑功能
+  vertexEditor.enableVertexEditing(poly, polygonPositionHandler, anchorWrapper, actionHandler);
+  
   canvas.setActiveObject(poly);
   canvas.requestRenderAll();
 }
@@ -378,12 +390,30 @@ async function drawAutoRectangle() {
 
 // 点击画布添加点
 canvas.on('mouse:down', function (opt) {
+  // 检查是否有悬浮点显示，如果有则阻止失焦
+  if (vertexEditor.hasHoverPoint()) {
+    opt.e.preventDefault();
+    opt.e.stopPropagation();
+    return false;
+  }
+  
+  // 检查是否在编辑模式下，如果是则不处理绘制点的逻辑
+  const allObjects = canvas.getObjects();
+  for (let obj of allObjects) {
+    if (obj.type === 'polygon' && obj.edit) {
+      return; // 在编辑模式下，不处理绘制新多边形的点击
+    }
+  }
+  
   const pointer = canvas.getPointer(opt.e);
   addPoint(pointer.x, pointer.y);
 });
 
 // 监听选择变化，处理编辑模式的退出
 canvas.on('selection:changed', function (e) {
+  // 移除悬停点
+  vertexEditor.removeHoverPoint();
+  
   // 检查是否有正在编辑的多边形需要退出编辑模式
   const allObjects = canvas.getObjects();
   for (let obj of allObjects) {
@@ -397,6 +427,9 @@ canvas.on('selection:changed', function (e) {
 
 // 监听对象取消选择事件
 canvas.on('selection:cleared', function () {
+  // 移除悬停点
+  vertexEditor.removeHoverPoint();
+  
   // 检查是否有正在编辑的多边形需要退出编辑模式
   const allObjects = canvas.getObjects();
   for (let obj of allObjects) {
@@ -415,6 +448,7 @@ document.getElementById('finish').onclick = () => {
 
 // 清理画布
 document.getElementById('clear').onclick = () => {
+  vertexEditor.removeHoverPoint(); // 清理悬停点
   canvas.clear();
   clearDrawingState();
 };
